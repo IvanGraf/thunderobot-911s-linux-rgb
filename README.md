@@ -23,7 +23,7 @@ A small, unofficial command-line utility and configurable hotkey daemon for cont
 - Interactive shortcut and rainbow speed setup; editable JSON configuration
 - systemd integration, installation backups and offline unit tests
 
-> **Compatibility and testing.** The owner physically verified all v1.0.0 functions, including all five rainbow speeds, on the exact hardware below. v1.0.1 is a security and reliability update pending physical verification. ACPI calls interact with firmware. Use only the matching hardware and BIOS.
+> **Compatibility and testing.** The owner verified all v1.0.1 functions on a THUNDEROBOT 911S (V150RNJS-HL, BIOS 1.07.07TQLM1) running Ubuntu 26.04 with kernel 7.0.0-38-generic. The independent final audit passed, all 58 offline tests passed, and the owner passed all 8 hardware checks. ACPI calls interact with firmware. Use only the matching hardware and BIOS.
 
 ## Compatibility
 
@@ -41,7 +41,7 @@ The CLI refuses firmware commands unless all four DMI fields (manufacturer, mode
 
 ## Quick start (Ubuntu/Debian)
 
-These instructions apply after the official [v1.0.1 release](https://github.com/IvanGraf/thunderobot-911s-linux-rgb/releases/tag/v1.0.1) is published. Use a private checkout from that release. Review the exact revision before running the installer. The checkout, its parent directories and the installed files must be protected from changes by other users. The installer executes source files as root and trusts system Python, its system packages and system tools. Run the scripts directly to use their privileged Bash shebangs.
+These instructions use the official [v1.0.1 release](https://github.com/IvanGraf/thunderobot-911s-linux-rgb/releases/tag/v1.0.1). Use a private checkout from that release. Review the exact revision before running the installer. The checkout, its parent directories and the installed files must be protected from changes by other users. The installer executes source files as root and trusts system Python, its system packages and system tools. Run the scripts directly to use their privileged Bash shebangs.
 
 ```bash
 sudo apt install git python3 python3-evdev acpi-call-dkms linux-headers-$(uname -r)
