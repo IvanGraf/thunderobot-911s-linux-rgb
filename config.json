@@ -1,0 +1,11 @@
+{
+  "keyboard": "AT Translated Set 2 keyboard",
+  "bindings": {
+    "KEY_LEFTALT+KEY_KPASTERISK": "toggle",
+    "KEY_LEFTALT+KEY_KPMINUS": "dimmer",
+    "KEY_LEFTALT+KEY_KPPLUS": "brighter",
+    "KEY_LEFTALT+KEY_KPSLASH": "next",
+    "KEY_LEFTALT+KEY_KP9": "rainbow"
+  },
+  "rainbow": {"interval": 0.08, "hue_step": 0.008}
+}

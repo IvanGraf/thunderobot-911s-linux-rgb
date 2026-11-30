@@ -1,0 +1,165 @@
+#!/usr/bin/python3
+"""Keyboard backlight CLI for the verified Thunderobot 911S firmware."""
+import argparse
+import fcntl
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+DMI = Path('/sys/class/dmi/id')
+EXPECTED = {'sys_vendor': 'THUNDEROBOT', 'product_name': '911S',
+            'board_name': 'V150RNJS-HL', 'bios_version': '1.07.07TQLM1'}
+CALL = Path('/proc/acpi/call')
+STATE_DIR = Path('/var/lib/thunderobot-kbd')
+PALETTE = 'FF0000 FF4500 FF8000 FFFF00 80FF00 00FF00 00FFFF 0080FF 0000FF 8000FF FF00FF FF1493 FFFFFF'.split()
+PRESETS = dict(zip('red orange yellow green cyan blue purple pink white'.split(),
+                   'FF0000 FF8000 FFFF00 00FF00 00FFFF 0000FF 8000FF FF1493 FFFFFF'.split()))
+
+
+def verify_hardware():
+    for key, expected in EXPECTED.items():
+        actual = (DMI / key).read_text().strip()
+        if actual != expected:
+            raise RuntimeError(f'Unsupported hardware: {key}={actual!r}, expected {expected!r}; no ACPI call made')
+
+
+def ensure_module():
+    if not CALL.exists():
+        subprocess.run(['/usr/sbin/modprobe', 'acpi_call'], check=True, timeout=15)
+    if not CALL.exists():
+        raise RuntimeError('/proc/acpi/call unavailable; check acpi-call DKMS and Secure Boot')
+
+
+def rgb(value):
+    value = value.removeprefix('#').upper()
+    if not re.fullmatch('[0-9A-F]{6}', value):
+        raise argparse.ArgumentTypeError('Expected RRGGBB or #RRGGBB')
+    return value
+
+
+def color_word(value):
+    return '0xF0' + value[4:6] + value[:4]
+
+
+def brightness_word(level):
+    return f'0xD000{level:X}000'
+
+
+def acpi(word):
+    CALL.write_text(f'\\_SB_.WMI_.WMBB 0 0x67 {word}\n')
+    result = CALL.read_text().strip('\x00\n\r ')
+    if not result or result.lower().startswith(('error', 'not called')):
+        raise RuntimeError(f'ACPI call failed: {result!r}')
+    # ACPI success indicates completion, not a physical readback of LEDs.
+
+
+def load_state():
+    path = STATE_DIR / 'state.json'
+    state = {'brightness': 0, 'color': '0000FF', 'enabled': True}
+    if path.exists():
+        state = json.loads(path.read_text())
+    elif (STATE_DIR / 'state').exists():
+        # Import only known data fields, never execute legacy shell contents.
+        for line in (STATE_DIR / 'state').read_text().splitlines():
+            if re.fullmatch(r'brightness=[0-9]', line):
+                state['brightness'] = int(line[-1])
+            elif re.fullmatch(r'color=[0-9A-Fa-f]{6}', line):
+                state['color'] = line[6:].upper()
+    if (type(state['brightness']) is not int or not 0 <= state['brightness'] <= 9
+            or type(state['enabled']) is not bool):
+        raise ValueError('Invalid saved state')
+    state['color'] = rgb(state['color'])
+    return state
+
+
+def save_state(state):
+    fd, name = tempfile.mkstemp(dir=STATE_DIR, prefix='.state-')
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            json.dump(state, stream)
+            stream.write('\n')
+        os.replace(name, STATE_DIR / 'state.json')
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+
+
+def apply(action, value, state):
+    if action == 'toggle':
+        action = 'off' if state['enabled'] else 'on'
+    if action == 'show':
+        print(json.dumps(state))
+        return False
+    if action == 'frame':
+        if state['enabled']:
+            acpi(color_word(value))
+        return False  # Transient animation: no state-file write.
+    if action == 'restore-color':
+        if state['enabled']:
+            acpi(color_word(state['color']))
+        return False
+    if action == 'off':
+        acpi(brightness_word(10))
+        state['enabled'] = False
+    elif action == 'on':
+        acpi(color_word(state['color']))
+        acpi(brightness_word(state['brightness']))
+        state['enabled'] = True
+    elif action in ('brightness', 'brighter', 'dimmer'):
+        level = value if action == 'brightness' else max(0, min(9, state['brightness'] + (-1 if action == 'brighter' else 1)))
+        acpi(brightness_word(level))
+        state.update(brightness=level, enabled=True)
+    elif action in ('color', 'next') or action in PRESETS:
+        if action == 'next':
+            value = PALETTE[(PALETTE.index(state['color']) + 1) % len(PALETTE)] if state['color'] in PALETTE else PALETTE[0]
+        elif action in PRESETS:
+            value = PRESETS[action]
+        acpi(color_word(value))
+        if not state['enabled']:
+            acpi(brightness_word(state['brightness']))
+        state.update(color=value, enabled=True)
+    else:
+        raise ValueError('Unknown action')
+    return True
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest='action', required=True)
+    for action in ('configure', 'check', 'show', 'on', 'off', 'toggle', 'next', 'brighter', 'dimmer', 'restore-color', *PRESETS):
+        sub.add_parser(action)
+    sub.add_parser('brightness').add_argument('value', type=int, choices=range(10))
+    for action in ('color', 'frame'):
+        sub.add_parser(action).add_argument('value', type=rgb)
+    args = parser.parse_args()
+    if os.geteuid() != 0:
+        parser.error('Run with sudo')
+    try:
+        verify_hardware()
+        if args.action == 'configure':
+            subprocess.run(['/usr/bin/python3', '/usr/local/bin/thunderobot-hotkeys.py', '--configure'], check=True)
+            return
+        ensure_module()
+        if args.action == 'check':
+            print('Hardware and ACPI interface available (no firmware command sent)')
+            return
+        STATE_DIR.mkdir(mode=0o700, exist_ok=True)
+        st = STATE_DIR.lstat()
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
+            raise RuntimeError('State directory must be root-owned and not group/world writable')
+        with (STATE_DIR / 'lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            state = load_state()
+            if apply(args.action, getattr(args, 'value', None), state):
+                save_state(state)
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, argparse.ArgumentTypeError, subprocess.SubprocessError) as exc:
+        parser.exit(1, f'Error: {exc}\n')
+
+
+if __name__ == '__main__':
+    main()
