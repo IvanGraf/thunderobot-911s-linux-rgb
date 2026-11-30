@@ -96,7 +96,10 @@ class ConfigureTests(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text())['rainbow']['hue_step'], .032)
             self.assertEqual(json.loads(path.read_text())['bindings'], self.cfg['bindings'])
             self.assertEqual(next(Path(d).glob('config.json.backup-*')).read_text(), original)
-            run.assert_called_with(['systemctl', 'restart', 'thunderobot-hotkeys.service'], check=True)
+            run.assert_called_with(
+                ['/usr/bin/systemctl', '--system', 'restart', 'thunderobot-hotkeys.service'],
+                check=True, env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin'},
+            )
 
     def test_speed_save_inactive_service(self):
         with tempfile.TemporaryDirectory() as d:
@@ -105,7 +108,10 @@ class ConfigureTests(unittest.TestCase):
             with patch('builtins.input', side_effect=['1', 'y']), patch('thunderobot_hotkeys.subprocess.run', return_value=SimpleNamespace(returncode=3)) as run:
                 configure_speed(path, self.cfg, self.codes)
             self.assertEqual(json.loads(path.read_text())['rainbow']['hue_step'], .002)
-            run.assert_called_once_with(['systemctl', 'is-active', '--quiet', 'thunderobot-hotkeys.service'])
+            run.assert_called_once_with(
+                ['/usr/bin/systemctl', '--system', 'is-active', '--quiet', 'thunderobot-hotkeys.service'],
+                check=False, env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin'},
+            )
 
     def test_speed_preserves_custom_interval(self):
         self.cfg['rainbow']['interval'] = .2

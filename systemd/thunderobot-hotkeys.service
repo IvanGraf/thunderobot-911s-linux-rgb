@@ -5,7 +5,7 @@ ConditionPathIsExecutable=/usr/local/bin/thunderobot-kbd
 [Service]
 Type=simple
 ExecStartPre=/usr/local/bin/thunderobot-kbd check
-ExecStart=/usr/bin/python3 /usr/local/bin/thunderobot-hotkeys.py --config /etc/thunderobot-kbd/config.json
+ExecStart=/usr/bin/python3 -I /usr/local/bin/thunderobot-hotkeys.py --config /etc/thunderobot-kbd/config.json
 Restart=on-failure
 RestartSec=2
 NoNewPrivileges=yes

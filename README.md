@@ -6,7 +6,7 @@
 
 [![Platform](https://img.shields.io/badge/platform-Linux-FCC624?logo=linux&logoColor=black)](https://www.kernel.org/)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-![Version](https://img.shields.io/badge/version-1.0.0-blue)
+![Version](https://img.shields.io/badge/version-1.0.1-blue)
 [![Offline tests](https://github.com/IvanGraf/thunderobot-911s-linux-rgb/actions/workflows/tests.yml/badge.svg)](https://github.com/IvanGraf/thunderobot-911s-linux-rgb/actions/workflows/tests.yml)
 
 [English](#overview) · [Русский](README.ru.md)
@@ -23,7 +23,7 @@ A small, unofficial command-line utility and configurable hotkey daemon for cont
 - Interactive shortcut and rainbow speed setup; editable JSON configuration
 - systemd integration, installation backups and offline unit tests
 
-> **Compatibility and testing:** service startup, static hotkey actions and saving an Alt+F9 shortcut have been observed on the hardware below in earlier local builds. The 1.0.0 speed setup is covered by offline tests; physical verification of the final build is required before release. ACPI calls interact with firmware; incorrect calls may hang or damage system operation. Do not bypass hardware checks. This is not a universal Thunderobot driver.
+> **Compatibility and testing.** The owner physically verified all v1.0.0 functions, including all five rainbow speeds, on the exact hardware below. v1.0.1 is a security and reliability update pending physical verification. ACPI calls interact with firmware. Use only the matching hardware and BIOS.
 
 ## Compatibility
 
@@ -41,27 +41,32 @@ The CLI refuses firmware commands unless all four DMI fields (manufacturer, mode
 
 ## Quick start (Ubuntu/Debian)
 
-Review the source before running as root. The following commands assume the repository has been published and you have Git installed.
+These instructions apply after the official [v1.0.1 release](https://github.com/IvanGraf/thunderobot-911s-linux-rgb/releases/tag/v1.0.1) is published. Use a private checkout from that release. Review the exact revision before running the installer. The checkout, its parent directories and the installed files must be protected from changes by other users. The installer executes source files as root and trusts system Python, its system packages and system tools. Run the scripts directly to use their privileged Bash shebangs.
 
 ```bash
 sudo apt install git python3 python3-evdev acpi-call-dkms linux-headers-$(uname -r)
-git clone https://github.com/IvanGraf/thunderobot-911s-linux-rgb.git
-cd thunderobot-911s-linux-rgb
-sudo ./install.sh
+git clone --branch v1.0.1 --depth 1 --single-branch https://github.com/IvanGraf/thunderobot-911s-linux-rgb.git thunderobot-911s-linux-rgb-v1.0.1
+cd thunderobot-911s-linux-rgb-v1.0.1
+git status --short --untracked-files=all
+git rev-parse HEAD
 ```
+
+Check that the checkout is clean and that the commit matches the official release. Then run `sudo ./install.sh`.
 
 If the DKMS module fails to build or load, check your running kernel headers, DKMS status and Secure Boot signing. Do not disable Secure Boot merely to run this utility.
 
-The installer checks DMI/module availability and config, saves previous files in `/var/backups/thunderobot-kbd.*`, preserves an existing config and leaves the hotkey service disabled for manual verification.
+The installer checks DMI, module availability and configuration. It saves previous files and service settings in `/var/backups/thunderobot-kbd.*`, preserves an existing configuration and stops any running hotkey service for manual checks. A fresh installation leaves startup disabled. An update preserves the previous startup setting, so finish the checks before rebooting. If you already use the tool, update from the same release checkout. For an existing configuration, correct any values rejected by the new limits before retrying. After the checks below, use `sudo /usr/bin/systemctl start thunderobot-hotkeys.service` to resume the service with its existing startup setting. Use `enable --now` if you also want it to start at boot.
+
+If installation fails after files or service settings start changing, the installer attempts to restore them and reports any rollback failure. Keep the printed backup path. Power loss or SIGKILL can interrupt installation or rollback. Recover from that backup if needed.
 
 ```bash
-sudo thunderobot-kbd check
-sudo thunderobot-kbd on
-sudo thunderobot-kbd color 0000FF
-sudo thunderobot-kbd brightness 4
-sudo thunderobot-kbd off
-sudo thunderobot-kbd on
-sudo systemctl enable --now thunderobot-hotkeys.service
+sudo /usr/local/bin/thunderobot-kbd check
+sudo /usr/local/bin/thunderobot-kbd on
+sudo /usr/local/bin/thunderobot-kbd color 0000FF
+sudo /usr/local/bin/thunderobot-kbd brightness 4
+sudo /usr/local/bin/thunderobot-kbd off
+sudo /usr/local/bin/thunderobot-kbd on
+sudo /usr/bin/systemctl enable --now thunderobot-hotkeys.service
 ```
 
 `check` verifies the hardware identity and presence of the ACPI interface, but does not send a firmware command. Stop testing if a command fails or the laptop behaves unexpectedly.
@@ -85,19 +90,19 @@ Bare keys, extra modifiers and auto-repeat do not trigger shortcuts. The input d
 ### Method 1: interactive setup (recommended)
 
 ```bash
-sudo thunderobot-kbd configure
+sudo /usr/local/bin/thunderobot-kbd configure
 ```
 
 1. Select the numbered action (1 power, 2 dim, 3 brighten, 4 next color, 5 rainbow).
 2. Release the Enter key, then hold Ctrl, Alt, Shift or Super and press the desired key on the built-in keyboard. Release all keys. For example, left Alt + F9.
 3. Check the detected combination and enter `y` to save. Esc or a 15-second timeout cancels recording; `0` exits the menu.
-4. Try the new shortcut. If the hotkey service was running, it is stopped for capture and restarted afterward. Otherwise it remains stopped; enable it with `sudo systemctl enable --now thunderobot-hotkeys.service`.
+4. Try the new shortcut. If the hotkey service was running, it is stopped for capture and restarted afterward. Otherwise it remains stopped; enable it with `sudo /usr/bin/systemctl enable --now thunderobot-hotkeys.service`.
 
 The setup temporarily takes exclusive access to the selected keyboard for at most 15 seconds, so record locally rather than over SSH. Existing shortcuts for the selected action are replaced; collisions with other actions are rejected. The old configuration is backed up. Any running rainbow animation stops when the service is restarted; its last frame may remain until the next static command.
 
 ### Rainbow speed
 
-Run `sudo thunderobot-kbd configure` and select **6 — Rainbow speed**. Choose 1 (0.25×), 2 (0.5×), 3 (1×, default), 4 (2×) or 5 (4×). Enter `y` to save or 0 to cancel at the speed selection. The old config is backed up and the service restarts if it was active. Turn rainbow on again using your shortcut to see the new speed. The speed preset changes `hue_step` only, not the ACPI frame interval or any bindings. The ratios are relative to the original hue step at the same interval; actual cycle duration depends on firmware and process latency.
+Run `sudo /usr/local/bin/thunderobot-kbd configure` and select **6 — Rainbow speed**. Choose 1 (0.25×), 2 (0.5×), 3 (1×, default), 4 (2×) or 5 (4×). Enter `y` to save or 0 to cancel at the speed selection. The old config is backed up and the service restarts if it was active. Turn rainbow on again using your shortcut to see the new speed. The speed preset changes `hue_step` only, not the ACPI frame interval or any bindings. The ratios are relative to the original hue step at the same interval; actual cycle duration depends on firmware and process latency.
 
 ### Method 2: edit JSON manually
 
@@ -138,40 +143,40 @@ To move rainbow from numpad 9 to F9, change only `"KEY_LEFTALT+KEY_KP9": "rainbo
 | Letters A–Z | `KEY_A` … `KEY_Z` |
 | Home / End / Insert / Delete | `KEY_HOME`, `KEY_END`, `KEY_INSERT`, `KEY_DELETE` |
 
-Use Linux evdev names; for example, `KEY_LEFTCTRL+KEY_LEFTALT+KEY_R` for rainbow. The final key is the trigger and preceding keys are modifiers. Keep at least one modifier. Valid actions: `toggle`, `dimmer`, `brighter`, `next`, `rainbow`. Keep configuration and installed scripts root-owned. The rainbow interval is a minimum delay in seconds (at least 0.08); hue_step is a fraction of a full hue cycle (greater than 0 and at most 1).
+Use Linux evdev names; for example, `KEY_LEFTCTRL+KEY_LEFTALT+KEY_R` for rainbow. The final key is the trigger and preceding keys are modifiers. Keep at least one modifier. Valid actions: `toggle`, `dimmer`, `brighter`, `next`, `rainbow`. Keep configuration and installed scripts root-owned. The rainbow interval is a minimum delay from 0.08 to 60 seconds. The hue step is a fraction of a full hue cycle greater than 0 and at most 1. Finish or cancel an open setup session before starting another. Make manual edits outside the interactive setup session.
 
 ```bash
-sudo /usr/bin/python3 /usr/local/bin/thunderobot-hotkeys.py --check && sudo systemctl restart thunderobot-hotkeys.service
+sudo /usr/bin/python3 -I /usr/local/bin/thunderobot-hotkeys.py --check && sudo /usr/bin/systemctl restart thunderobot-hotkeys.service
 ```
 
 ## Command-line control
 
 ```bash
-sudo thunderobot-kbd toggle
-sudo thunderobot-kbd on
-sudo thunderobot-kbd off
-sudo thunderobot-kbd brighter
-sudo thunderobot-kbd dimmer
-sudo thunderobot-kbd brightness 0   # maximum; 9 is minimum
-sudo thunderobot-kbd color FF00FF
-sudo thunderobot-kbd next
-sudo thunderobot-kbd show
+sudo /usr/local/bin/thunderobot-kbd toggle
+sudo /usr/local/bin/thunderobot-kbd on
+sudo /usr/local/bin/thunderobot-kbd off
+sudo /usr/local/bin/thunderobot-kbd brighter
+sudo /usr/local/bin/thunderobot-kbd dimmer
+sudo /usr/local/bin/thunderobot-kbd brightness 0   # maximum; 9 is minimum
+sudo /usr/local/bin/thunderobot-kbd color FF00FF
+sudo /usr/local/bin/thunderobot-kbd next
+sudo /usr/local/bin/thunderobot-kbd show
 ```
 
 Presets: `red`, `orange`, `yellow`, `green`, `cyan`, `blue`, `purple`, `pink`, `white`.
 
-The stored color, brightness and on/off state are software bookkeeping, not hardware readback. The first run assumes the backlight is on; use `on` or `off` explicitly to synchronize it after a reboot or external change. Stopping rainbow normally restores the last static color. Manual hotkeys stop the animation. Stop the service before using independent CLI color commands during animation; abrupt service termination may leave the last frame visible. Only this utility's own ACPI accesses are serialized, not unrelated tools.
+The stored color, brightness and on/off state are software bookkeeping. The firmware interface provides no physical LED readback. If `show` reports `"uncertain": true` and `"enabled": null` after an interrupted or failed operation, use `sudo /usr/local/bin/thunderobot-kbd on` to resend both saved preferences and reestablish the software state. Use `off` first if you need to extinguish the LEDs. An explicit `off` while uncertain keeps the uncertainty marker until a successful `on`. The first run assumes the backlight is on; use `on` or `off` explicitly to synchronize it after a reboot or external change. Stopping rainbow normally restores the last static color. Manual hotkeys stop the animation. Stop the service before using independent CLI color commands during animation; abrupt service termination may leave the last frame visible. Only this utility's own ACPI accesses are serialized, not unrelated tools.
 
 ## Troubleshooting & uninstall
 
 ```bash
 sudo journalctl -u thunderobot-hotkeys.service -b --no-pager
-sudo thunderobot-kbd check
+sudo /usr/local/bin/thunderobot-kbd check
 dkms status
 sudo ./uninstall.sh
 ```
 
-Uninstall removes the installed CLI, daemon and unit; config, state, dependencies and backups remain. It does not automatically restore the earlier version. Restore backed-up files from the printed directory if required, then run `sudo systemctl daemon-reload` and restore the previous enable/start state recorded in `previous-enabled` and `previous-active`. Avoid using two keyboard RGB drivers at the same time.
+Uninstall removes the installed CLI, daemon and unit; config, state, dependencies and backups remain. It does not automatically restore the earlier version. Restore backed-up files from the printed directory if required, then run `sudo /usr/bin/systemctl daemon-reload` and restore the previous enable/start state recorded in `previous-enabled` and `previous-active`. Avoid using two keyboard RGB drivers at the same time.
 
 ## Development
 

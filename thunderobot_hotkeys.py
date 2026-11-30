@@ -1,14 +1,15 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -I
 """Configurable evdev hotkeys for Thunderobot 911S."""
 import argparse
 import colorsys
+import fcntl
 import json
 import logging
-import math
 import os
 import tempfile
 import shutil
 import select
+import stat
 import subprocess
 import time
 from pathlib import Path
@@ -16,7 +17,19 @@ from pathlib import Path
 MODIFIERS = frozenset('KEY_LEFTALT KEY_RIGHTALT KEY_LEFTCTRL KEY_RIGHTCTRL KEY_LEFTSHIFT KEY_RIGHTSHIFT KEY_LEFTMETA KEY_RIGHTMETA'.split())
 ACTIONS = frozenset(('toggle', 'dimmer', 'brighter', 'next', 'rainbow'))
 BACKEND = '/usr/local/bin/thunderobot-kbd'
+SYSTEMCTL = '/usr/bin/systemctl'
+SERVICE = 'thunderobot-hotkeys.service'
+MAX_RAINBOW_INTERVAL = 60
 LOG = logging.getLogger('thunderobot-hotkeys')
+
+
+def evdev_keycodes(ecodes):
+    return {
+        name: code
+        for code, names in ecodes.bytype[ecodes.EV_KEY].items()
+        for name in ((names,) if isinstance(names, str) else names)
+        if name.startswith(('KEY_', 'BTN_')) and name not in ('KEY_MAX', 'KEY_CNT')
+    }
 
 
 def load_config(path, keycodes):
@@ -37,10 +50,14 @@ def load_config(path, keycodes):
         if signature in bindings:
             raise ValueError(f'Duplicate combination: {combo}')
         bindings[signature] = action
-    interval = float(cfg['rainbow']['interval'])
-    step = float(cfg['rainbow']['hue_step'])
-    if not math.isfinite(interval) or interval < 0.08 or not math.isfinite(step) or not 0 < step <= 1:
-        raise ValueError('rainbow interval >= 0.08 seconds; hue_step in (0, 1]')
+    timing_error = f'rainbow interval must be 0.08–{MAX_RAINBOW_INTERVAL} seconds; hue_step in (0, 1]'
+    try:
+        interval = float(cfg['rainbow']['interval'])
+        step = float(cfg['rainbow']['hue_step'])
+    except OverflowError as exc:
+        raise ValueError(timing_error) from exc
+    if not 0.08 <= interval <= MAX_RAINBOW_INTERVAL or not 0 < step <= 1:
+        raise ValueError(timing_error)
     return cfg['keyboard'], mods, bindings, interval, step
 
 
@@ -70,6 +87,13 @@ def replace_speed(cfg, choice):
     return {**cfg, 'rainbow': {**cfg['rainbow'], 'hue_step': round(0.008 * factor, 6)}}
 
 
+def run_systemctl(*args, check=False):
+    return subprocess.run(
+        [SYSTEMCTL, '--system', *args, SERVICE], check=check,
+        env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin'},
+    )
+
+
 def configure_speed(path, cfg, keycodes):
     print('Rainbow speed / Скорость радуги:')
     for i, (factor, label) in enumerate(RAINBOW_SPEEDS, 1):
@@ -85,9 +109,8 @@ def configure_speed(path, cfg, keycodes):
         return
     backup = save_config(path, updated, keycodes)
     print(f'Saved / Сохранено. Backup / Копия: {backup}')
-    service = 'thunderobot-hotkeys.service'
-    if subprocess.run(['systemctl', 'is-active', '--quiet', service]).returncode == 0:
-        subprocess.run(['systemctl', 'restart', service], check=True)
+    if run_systemctl('is-active', '--quiet').returncode == 0:
+        run_systemctl('restart', check=True)
     print('Activate rainbow again / Включите радугу снова.')
 
 
@@ -183,8 +206,23 @@ def capture_combo(keyboard, ecodes, timeout=15):
 def configure(path, InputDevice, ecodes, list_devices):
     if os.geteuid() != 0:
         raise ValueError('Run with sudo / Запустите через sudo')
-    load_config(path, ecodes.ecodes)
-    cfg = json.loads(Path(path).read_text(encoding='utf-8'))
+    path = Path(path).resolve(strict=True)
+    lock_path = path.with_name(f'.{path.name}.lock')
+    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    with os.fdopen(fd, 'rb') as lock:
+        if not stat.S_ISREG(os.fstat(lock.fileno()).st_mode):
+            raise ValueError('Configuration lock must be a regular file')
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError('Another setup session is already running / Настройка уже открыта') from None
+        configure_locked(path, InputDevice, ecodes, list_devices)
+
+
+def configure_locked(path, InputDevice, ecodes, list_devices):
+    keycodes = evdev_keycodes(ecodes)
+    load_config(path, keycodes)
+    cfg = json.loads(path.read_text(encoding='utf-8'))
     print('Current shortcuts / Текущие сочетания:')
     for i, (action, label) in enumerate(ACTION_MENU, 1):
         combos = ', '.join(k for k, v in cfg['bindings'].items() if v == action) or '—'
@@ -193,7 +231,7 @@ def configure(path, InputDevice, ecodes, list_devices):
     print(f'6. Rainbow speed / Скорость радуги: ~{rate:.2g}x (configured / настройка)')
     choice = input('Choose 1–6, 0 to exit / Выберите 1–6, 0 — выход: ').strip()
     if choice == '6':
-        return configure_speed(path, cfg, ecodes.ecodes)
+        return configure_speed(path, cfg, keycodes)
     if choice == '0':
         return
     if choice not in ('1', '2', '3', '4', '5'):
@@ -206,26 +244,25 @@ def configure(path, InputDevice, ecodes, list_devices):
                 continue
             print('Hold Ctrl/Alt/Shift/Super + a key, then release all. Esc or 15s cancels.\n'
                   'Зажмите модификатор + клавишу и отпустите все. Esc или 15 сек — отмена.', flush=True)
-            service = 'thunderobot-hotkeys.service'
-            active = subprocess.run(['systemctl', 'is-active', '--quiet', service]).returncode == 0
+            active = run_systemctl('is-active', '--quiet').returncode == 0
             # Stop the daemon while the keyboard is captured; restore its prior state even on cancellation.
             if active:
-                subprocess.run(['systemctl', 'stop', service], check=True)
+                run_systemctl('stop', check=True)
             try:
                 combo = capture_combo(keyboard, ecodes)
                 if combo is None:
                     print('Cancelled / Отменено')
                     return
-                updated = replace_binding(cfg, action, combo, ecodes.ecodes)
+                updated = replace_binding(cfg, action, combo, keycodes)
                 print(f'{action}: {combo}')
                 if input('Save? / Сохранить? [y/N]: ').strip().lower() not in ('y', 'yes', 'д', 'да'):
                     print('Cancelled / Отменено')
                     return
-                backup = save_config(path, updated, ecodes.ecodes)
+                backup = save_config(path, updated, keycodes)
                 print(f'Saved / Сохранено. Backup / Копия: {backup}')
             finally:
                 if active:
-                    subprocess.run(['systemctl', 'start', service], check=True)
+                    run_systemctl('start', check=True)
             return
         finally:
             keyboard.close()
@@ -314,7 +351,7 @@ def main():
             parser.exit(130, '\nCancelled / Отменено\n')
         return
     try:
-        name, mods, bindings, interval, step = load_config(args.config, ecodes.ecodes)
+        name, mods, bindings, interval, step = load_config(args.config, evdev_keycodes(ecodes))
     except (ValueError, KeyError, TypeError, OSError, AttributeError) as exc:
         parser.error(str(exc))
     if args.check:

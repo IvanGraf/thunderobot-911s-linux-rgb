@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 -I
 """Keyboard backlight CLI for the verified Thunderobot 911S firmware."""
 import argparse
 import fcntl
@@ -30,7 +30,8 @@ def verify_hardware():
 
 def ensure_module():
     if not CALL.exists():
-        subprocess.run(['/usr/sbin/modprobe', 'acpi_call'], check=True, timeout=15)
+        subprocess.run(['/usr/sbin/modprobe', 'acpi_call'], check=True, timeout=15,
+                       env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin'})
     if not CALL.exists():
         raise RuntimeError('/proc/acpi/call unavailable; check acpi-call DKMS and Secure Boot')
 
@@ -71,7 +72,8 @@ def load_state():
             elif re.fullmatch(r'color=[0-9A-Fa-f]{6}', line):
                 state['color'] = line[6:].upper()
     if (type(state['brightness']) is not int or not 0 <= state['brightness'] <= 9
-            or type(state['enabled']) is not bool):
+            or type(state['enabled']) is not bool
+            or type(state.get('uncertain', False)) is not bool):
         raise ValueError('Invalid saved state')
     state['color'] = rgb(state['color'])
     return state
@@ -83,7 +85,14 @@ def save_state(state):
         with os.fdopen(fd, 'w') as stream:
             json.dump(state, stream)
             stream.write('\n')
+            stream.flush()
+            os.fsync(stream.fileno())
         os.replace(name, STATE_DIR / 'state.json')
+        directory_fd = os.open(STATE_DIR, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
     finally:
         if os.path.exists(name):
             os.unlink(name)
@@ -93,7 +102,7 @@ def apply(action, value, state):
     if action == 'toggle':
         action = 'off' if state['enabled'] else 'on'
     if action == 'show':
-        print(json.dumps(state))
+        print(json.dumps({**state, 'enabled': None} if state.get('uncertain') else state))
         return False
     if action == 'frame':
         if state['enabled']:
@@ -128,6 +137,34 @@ def apply(action, value, state):
     return True
 
 
+def apply_saved(action, value, state):
+    # Caller holds the state lock through both the firmware and disk writes.
+    uncertain = state.get('uncertain', False)
+    if uncertain and action not in ('show', 'on', 'off'):
+        raise RuntimeError('Backlight state is uncertain; run explicit on to restore the saved RGB and brightness')
+    if action == 'show':
+        apply(action, value, state)
+        return
+    if action in ('frame', 'restore-color'):
+        # Transient colors are outside persistent state. Keep normal frames
+        # free of disk writes, but report ambiguity when a failure is observed.
+        try:
+            apply(action, value, state)
+        except (OSError, RuntimeError):
+            save_state({**state, 'uncertain': True})
+            raise
+        return
+
+    # Persist the pending state before calling firmware. An interrupted
+    # process then leaves a marker, not an authoritative-looking old state.
+    save_state({**state, 'uncertain': True})
+    apply(action, value, state)
+    if action == 'on' or not uncertain:
+        state.pop('uncertain', None)
+    # An explicit off is safe while uncertain. Only on reapplies both values.
+    save_state(state)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action', required=True)
@@ -142,7 +179,7 @@ def main():
     try:
         verify_hardware()
         if args.action == 'configure':
-            subprocess.run(['/usr/bin/python3', '/usr/local/bin/thunderobot-hotkeys.py', '--configure'], check=True)
+            subprocess.run(['/usr/bin/python3', '-I', '/usr/local/bin/thunderobot-hotkeys.py', '--configure'], check=True)
             return
         ensure_module()
         if args.action == 'check':
@@ -154,9 +191,7 @@ def main():
             raise RuntimeError('State directory must be root-owned and not group/world writable')
         with (STATE_DIR / 'lock').open('a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            state = load_state()
-            if apply(args.action, getattr(args, 'value', None), state):
-                save_state(state)
+            apply_saved(args.action, getattr(args, 'value', None), load_state())
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, argparse.ArgumentTypeError, subprocess.SubprocessError) as exc:
         parser.exit(1, f'Error: {exc}\n')
 

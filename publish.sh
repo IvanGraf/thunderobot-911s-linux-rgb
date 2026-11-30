@@ -18,7 +18,7 @@ else
 fi
 git diff --cached --quiet || { echo 'Existing staged changes: review them before publishing.' >&2; exit 1; }
 # Only known project paths, no local config, logs, or home-directory data.
-files=(README.md README.ru.md CONTRIBUTING.md LICENSE .gitignore .github/workflows/tests.yml config.json thunderobot-kbd thunderobot_hotkeys.py install.sh uninstall.sh publish.sh systemd/thunderobot-hotkeys.service tests/test_backend.py tests/test_hotkeys.py tests/test_configure.py)
+files=(README.md README.ru.md CHANGELOG.md CONTRIBUTING.md LICENSE .gitignore .github/workflows/tests.yml config.json thunderobot-kbd thunderobot_hotkeys.py install.sh uninstall.sh publish.sh systemd/thunderobot-hotkeys.service tests/test_backend.py tests/test_hotkeys.py tests/test_configure.py tests/test_audit_config.py tests/test_installation.py tests/test_state_recovery.py)
 git add -- "${files[@]}"
 git diff --cached --stat
 if ! git diff --cached --quiet; then
