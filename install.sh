@@ -10,7 +10,13 @@ systemctl() {
 }
 
 # Coordinate installation and removal. /run is writable only by root.
-exec {operation_lock}>/run/thunderobot-kbd.install.lock
+# Keep a stable inode in root-controlled /run. Never truncate or remove it.
+lock_file=/run/thunderobot-kbd.install.lock
+if [[ -L $lock_file || ( -e $lock_file && ! -f $lock_file ) ]]; then
+  echo 'Invalid lifecycle lock file.' >&2
+  exit 1
+fi
+exec {operation_lock}>>"$lock_file"
 flock -x "$operation_lock"
 
 unit=thunderobot-hotkeys.service

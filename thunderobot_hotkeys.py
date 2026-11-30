@@ -19,6 +19,7 @@ ACTIONS = frozenset(('toggle', 'dimmer', 'brighter', 'next', 'rainbow'))
 BACKEND = '/usr/local/bin/thunderobot-kbd'
 SYSTEMCTL = '/usr/bin/systemctl'
 SERVICE = 'thunderobot-hotkeys.service'
+LIFECYCLE_LOCK = Path('/run/thunderobot-kbd.install.lock')
 MAX_RAINBOW_INTERVAL = 60
 LOG = logging.getLogger('thunderobot-hotkeys')
 
@@ -206,17 +207,17 @@ def capture_combo(keyboard, ecodes, timeout=15):
 def configure(path, InputDevice, ecodes, list_devices):
     if os.geteuid() != 0:
         raise ValueError('Run with sudo / Запустите через sudo')
-    path = Path(path).resolve(strict=True)
-    lock_path = path.with_name(f'.{path.name}.lock')
-    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    # Shared with install and uninstall, including their rollback paths.
+    # This replaces the per-config lock. No CLI state lock is held here.
+    fd = os.open(LIFECYCLE_LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     with os.fdopen(fd, 'rb') as lock:
         if not stat.S_ISREG(os.fstat(lock.fileno()).st_mode):
-            raise ValueError('Configuration lock must be a regular file')
+            raise ValueError('Lifecycle lock must be a regular file')
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise ValueError('Another setup session is already running / Настройка уже открыта') from None
-        configure_locked(path, InputDevice, ecodes, list_devices)
+            raise ValueError('Another setup, install or uninstall is running / Настройка, установка или удаление уже выполняется') from None
+        configure_locked(Path(path).resolve(strict=True), InputDevice, ecodes, list_devices)
 
 
 def configure_locked(path, InputDevice, ecodes, list_devices):

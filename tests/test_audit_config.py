@@ -1,4 +1,5 @@
 import contextlib
+import fcntl
 import io
 import json
 from pathlib import Path
@@ -69,12 +70,25 @@ class AuditConfigTests(unittest.TestCase):
                 return '5'
             return 'y'
 
-        with patch.object(hotkeys.os, 'geteuid', return_value=0), \
+        lock_path = self.path.parent / 'lifecycle.lock'
+
+        def run_systemctl(args, **kwargs):
+            if 'restart' in args:
+                with lock_path.open('rb') as competing_process:
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(competing_process, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return SimpleNamespace(returncode=0)
+
+        with patch.object(hotkeys, 'LIFECYCLE_LOCK', lock_path), \
+            patch.object(hotkeys.os, 'geteuid', return_value=0), \
             patch('builtins.input', side_effect=answer), \
-            patch.object(hotkeys.subprocess, 'run', return_value=SimpleNamespace(returncode=3)), \
+            patch.object(hotkeys.subprocess, 'run', side_effect=run_systemctl) as systemctl, \
             contextlib.redirect_stdout(io.StringIO()):
             hotkeys.configure(self.path, None, self.ecodes, None)
 
+        self.assertEqual(systemctl.call_count, 2)
+        with lock_path.open('rb') as next_session:
+            fcntl.flock(next_session, fcntl.LOCK_EX | fcntl.LOCK_NB)
         self.assertEqual(json.loads(self.path.read_text())['rainbow']['hue_step'], .032)
         self.assertEqual(len(list(self.path.parent.glob('config.json.backup-*'))), 1)
 

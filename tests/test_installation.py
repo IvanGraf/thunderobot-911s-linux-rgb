@@ -60,6 +60,12 @@ if command == "install":
 if args and args[0] == "--system":
     args.pop(0)
 operation = args[0]
+probe = fixture / "probe_setup.py"
+if probe.exists() and operation in ("stop", "start", "disable", "daemon-reload"):
+    result = subprocess.run(["/usr/bin/python3", "-I", "-B", str(probe), str(fixture)],
+                            capture_output=True, text=True, timeout=5)
+    with (fixture / "probe.log").open("a") as log:
+        print(operation, result.returncode, result.stdout.strip(), file=log)
 with (fixture / "systemctl.log").open("a") as stream:
     print(operation, file=stream)
 if failed(operation):
@@ -192,6 +198,44 @@ class InstallationTests(unittest.TestCase):
             [str(path)], env={"PATH": test_path, "INSTALLATION_FIXTURE": str(self.root)},
             text=True, capture_output=True, timeout=15,
         )
+
+    def add_setup_probe(self):
+        (self.root / "probe_setup.py").write_text(
+            "import importlib.util, sys\n"
+            "from pathlib import Path\n"
+            "from unittest.mock import patch\n"
+            f"spec = importlib.util.spec_from_file_location('h', {str(ROOT / 'thunderobot_hotkeys.py')!r})\n"
+            "h = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(h)\n"
+            "root = Path(sys.argv[1])\n"
+            "h.LIFECYCLE_LOCK = root / 'run/thunderobot-kbd.install.lock'\n"
+            "with patch.object(h.os, 'geteuid', return_value=0), "
+            "patch.object(h, 'configure_locked', side_effect=RuntimeError('setup entered')):\n"
+            "    try:\n"
+            "        h.configure(root / 'etcs/thunderobot-kbd/config.json', None, None, None)\n"
+            "    except ValueError as error:\n"
+            "        assert str(error).startswith('Another setup'), error\n"
+            "        print('blocked')\n"
+        )
+
+    def test_setup_is_excluded_during_update_and_rollback(self):
+        self.old_installation()
+        self.service(fault="install:thunderobot-hotkeys.py")
+        self.add_setup_probe()
+        result = self.run_script("install.sh")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Previous files and service state restored", result.stderr)
+        self.assertEqual((self.root / "probe.log").read_text().splitlines(),
+                         ["stop 0 blocked", "daemon-reload 0 blocked", "start 0 blocked"])
+
+    def test_setup_is_excluded_during_uninstall(self):
+        self.old_installation()
+        self.service()
+        self.add_setup_probe()
+        result = self.run_script("uninstall.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "probe.log").read_text().splitlines(),
+                         ["stop 0 blocked", "disable 0 blocked", "daemon-reload 0 blocked"])
 
     def test_installation_preflights_use_isolated_python(self):
         self.service(active="inactive", enabled="disabled")
